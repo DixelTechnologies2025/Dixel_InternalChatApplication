@@ -40,6 +40,7 @@ app.use('/api/admin', S.requireAuth, S.requireAdmin, require('./routes/admin'));
 app.use('/api/admin/attendance', S.requireAuth, S.requireAdmin, require('./routes/admin-attendance'));
 app.use('/api', S.requireAuth, require('./routes/attendance'));
 app.use('/api', S.requireAuth, require('./routes/profile'));
+app.use('/api', S.requireAuth, require('./attachments').router);
 app.use('/api', S.requireAuth, require('./routes/chat'));
 app.use('/api', S.requireAuth, require('./routes/groups'));
 app.use('/api', (req, res) => res.status(404).json({

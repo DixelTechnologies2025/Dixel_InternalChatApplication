@@ -4,6 +4,7 @@ const rt = require('../realtime');
 const { markGroupRead } = require('../message-status');
 const { ensureAdminsInAllGroups } = require('../group-admins');
 const { isOneEmoji, loadReactions, attachReactions } = require('../reactions');
+const { parseUpload, readUpload, parseAttachment, groupAttachmentMap } = require('../attachments');
 
 const router = express.Router();
 const MAX_LEN = 4000;
@@ -44,6 +45,7 @@ const groupMessageOut = (m) => ({
   editedAt: m.edited_at,
   deleted: !!m.deleted_at,
   reactions: [],
+    attachment: parseAttachment(m.attachment_json),
 });
 
 async function enrichGroupMessage(message) {
@@ -181,8 +183,12 @@ router.get('/groups', async (req, res) => {
     unread: g.unread,
   }));
   const lastMessages = groups.filter((group) => group.lastMessage).map((group) => group.lastMessage);
-  const reactions = await loadReactions(lastMessages.map((message) => message.id), 'group');
-  lastMessages.forEach((message) => { message.reactions = reactions.get(Number(message.id)) || []; });
+   const reactions = await loadReactions(lastMessages.map((message) => message.id), 'group');
+  const attachments = await groupAttachmentMap(lastMessages.map((message) => message.id));
+  lastMessages.forEach((message) => {
+    message.reactions = reactions.get(Number(message.id)) || [];
+    message.attachment = attachments.get(Number(message.id)) || null;
+  });
   res.json({ groups });
 });
 
@@ -353,6 +359,31 @@ router.post('/groups/:id/messages', async (req, res) => {
   res.status(201).json({ message });
 });
 
+router.post('/groups/:id/attachments', parseUpload, async (req, res) => {
+  const groupId = Number(req.params.id);
+  if (!await requireGroupMember(groupId, req.user.id, res)) return;
+  const upload = readUpload(req);
+  if (upload.error) return res.status(upload.error.status).json({ message: upload.error.message });
+  const now = Date.now();
+  const messageId = await db.transaction(async (tx) => {
+    const result = await tx.prepare('INSERT INTO group_messages (group_id, sender_id, body, created_at, attachment_json) VALUES (?,?,?,?,?)')
+      .run(groupId, req.user.id, upload.caption, now, upload.json);
+    await tx.prepare(`INSERT INTO group_message_files (message_id, file_name, mime, size, data, created_at)
+      VALUES (?,?,?,?,?,?)`).run(result.lastInsertRowid, upload.name, upload.mime, upload.data.length, new Uint8Array(upload.data), now);
+    await tx.prepare(`INSERT INTO group_message_receipts (message_id, user_id)
+      SELECT ?, gm.user_id FROM group_members gm JOIN users u ON u.id = gm.user_id AND u.status = 'active'
+      WHERE gm.group_id = ? AND gm.user_id != ?`).run(result.lastInsertRowid, groupId, req.user.id);
+    return Number(result.lastInsertRowid);
+  });
+  const row = await db.prepare(`SELECT gm.*, u.full_name AS sender_name, ua.updated_at AS avatar_version
+    FROM group_messages gm JOIN users u ON u.id = gm.sender_id
+    LEFT JOIN user_avatars ua ON ua.user_id = u.id WHERE gm.id = ?`).get(messageId);
+  const message = groupMessageOut(row);
+  await rt.sendToGroupMembers(groupId, { type: 'group_message', message });
+  await db.audit(req.user.id, 'group_attachment', groupId, req.ip);
+  res.status(201).json({ message });
+});
+
 router.patch('/groups/:id/messages/:messageId', async (req, res) => {
   const groupId = Number(req.params.id), messageId = Number(req.params.messageId);
   if (!await requireGroupMember(groupId, req.user.id, res)) return;
@@ -400,10 +431,13 @@ router.post('/groups/:id/messages/:messageId/delete', async (req, res) => {
   if (Date.now() - message.created_at > 60 * 60 * 1000) return res.status(409).json({ message: 'Messages can only be deleted for everyone within 1 hour.' });
   const deletedAt = Date.now();
   const deletedCount = await db.transaction(async (tx) => {
-    const result = await tx.prepare(`UPDATE group_messages SET body = 'This message was deleted', deleted_at = ?, edited_at = NULL
+        const result = await tx.prepare(`UPDATE group_messages SET body = 'This message was deleted', deleted_at = ?, edited_at = NULL, attachment_json = NULL
       WHERE id = ? AND sender_id = ? AND deleted_at IS NULL AND created_at >= ?`)
       .run(deletedAt, messageId, req.user.id, deletedAt - 60 * 60 * 1000);
-    if (result.changes) await tx.prepare('DELETE FROM group_message_reactions WHERE message_id = ?').run(messageId);
+    if (result.changes) {
+      await tx.prepare('DELETE FROM group_message_reactions WHERE message_id = ?').run(messageId);
+      await tx.prepare('DELETE FROM group_message_files WHERE message_id = ?').run(messageId);
+    }
     return result;
   });
   if (!deletedCount.changes) return res.status(409).json({ message: 'Messages can only be deleted for everyone within 1 hour.' });

@@ -2,6 +2,7 @@ const express = require('express');
 const db = require('../db');
 const rt = require('../realtime');
 const { isOneEmoji, loadReactions, attachReactions } = require('../reactions');
+const { parseUpload, readUpload, parseAttachment } = require('../attachments');
 
 const router = express.Router();
 const MAX_LEN = 4000;
@@ -15,6 +16,7 @@ const msgOut = (m) => ({
   id: m.id, conversationId: m.conversation_id, senderId: m.sender_id, text: m.body,
   createdAt: m.created_at, deliveredAt: m.delivered_at, readAt: m.read_at,
   editedAt: m.edited_at, deleted: !!m.deleted_at, reactions: [],
+  attachment: parseAttachment(m.attachment_json),
 });
 
 async function enrichMessage(message) {
@@ -165,6 +167,29 @@ router.post('/conversations/:id/messages', async (req, res) => {
   res.status(201).json({ message: msg });
 });
 
+router.post('/conversations/:id/attachments', parseUpload, async (req, res) => {
+  const ctx = await getConversation(req.params.id, req.user.id);
+  if (!ctx) return res.status(404).json({ message: 'Conversation not found.' });
+  const upload = readUpload(req);
+  if (upload.error) return res.status(upload.error.status).json({ message: upload.error.message });
+  const clientId = String(req.query.clientId || '').slice(0, 64) || null;
+  if (clientId) {
+    const dup = await db.prepare('SELECT * FROM messages WHERE conversation_id = ? AND sender_id = ? AND client_id = ?').get(ctx.conv.id, req.user.id, clientId);
+    if (dup) return res.status(200).json({ message: msgOut(dup) });
+  }
+  const now = Date.now();
+  const messageId = await db.transaction(async (tx) => {
+    const info = await tx.prepare(`INSERT INTO messages (conversation_id, sender_id, client_id, body, created_at, attachment_json)
+      VALUES (?,?,?,?,?,?)`).run(ctx.conv.id, req.user.id, clientId, upload.caption, now, upload.json);
+    await tx.prepare(`INSERT INTO direct_message_files (message_id, file_name, mime, size, data, created_at)
+      VALUES (?,?,?,?,?,?)`).run(info.lastInsertRowid, upload.name, upload.mime, upload.data.length, new Uint8Array(upload.data), now);
+    return Number(info.lastInsertRowid);
+  });
+  const msg = msgOut(await db.prepare('SELECT * FROM messages WHERE id = ?').get(messageId));
+  sendConversationEvent(ctx.conv, req.user.id, { type: 'message', message: msg });
+  res.status(201).json({ message: msg });
+});
+
 router.patch('/conversations/:id/messages/:messageId', async (req, res) => {
   const conversation = await db.prepare('SELECT * FROM conversations WHERE id = ?').get(Number(req.params.id));
   const messageId = Number(req.params.messageId);
@@ -220,10 +245,13 @@ router.post('/conversations/:id/messages/:messageId/delete', async (req, res) =>
   if (Date.now() - message.created_at > 60 * 60 * 1000) return res.status(409).json({ message: 'Messages can only be deleted for everyone within 1 hour.' });
   const deletedAt = Date.now();
   const deletedCount = await db.transaction(async (tx) => {
-    const result = await tx.prepare(`UPDATE messages SET body = 'This message was deleted', deleted_at = ?, edited_at = NULL
+        const result = await tx.prepare(`UPDATE messages SET body = 'This message was deleted', deleted_at = ?, edited_at = NULL, attachment_json = NULL
       WHERE id = ? AND sender_id = ? AND deleted_at IS NULL AND created_at >= ?`)
       .run(deletedAt, messageId, req.user.id, deletedAt - 60 * 60 * 1000);
-    if (result.changes) await tx.prepare('DELETE FROM direct_message_reactions WHERE message_id = ?').run(messageId);
+    if (result.changes) {
+      await tx.prepare('DELETE FROM direct_message_reactions WHERE message_id = ?').run(messageId);
+      await tx.prepare('DELETE FROM direct_message_files WHERE message_id = ?').run(messageId);
+    }
     return result;
   });
   if (!deletedCount.changes) return res.status(409).json({ message: 'Messages can only be deleted for everyone within 1 hour.' });
