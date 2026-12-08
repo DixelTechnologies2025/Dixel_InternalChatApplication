@@ -99,6 +99,53 @@ router.get('/conversations', async (req, res) => {
   res.json({ conversations: out });
 });
 
+router.get('/media', async (req, res) => {
+  const direct = await db.prepare(`SELECT m.id, m.conversation_id AS chat_id,
+      peer.full_name AS chat_name, sender.full_name AS sender_name, m.body, m.created_at,
+      m.attachment_json, f.file_name, f.mime, f.size
+    FROM messages m
+    JOIN conversations c ON c.id = m.conversation_id
+    JOIN users peer ON peer.id = CASE WHEN c.user_a = ? THEN c.user_b ELSE c.user_a END
+    JOIN users sender ON sender.id = m.sender_id
+    JOIN direct_message_files f ON f.message_id = m.id
+    LEFT JOIN message_hides h ON h.message_id = m.id AND h.user_id = ?
+    LEFT JOIN conversation_clears cc ON cc.conversation_id = c.id AND cc.user_id = ?
+    WHERE (c.user_a = ? OR c.user_b = ?) AND h.message_id IS NULL
+      AND m.deleted_at IS NULL AND m.id > COALESCE(cc.cleared_through_id, 0)
+    ORDER BY m.created_at DESC, m.id DESC`)
+    .all(req.user.id, req.user.id, req.user.id, req.user.id, req.user.id);
+  const groups = await db.prepare(`SELECT gm.id, gm.group_id AS chat_id, g.name AS chat_name,
+      sender.full_name AS sender_name, gm.body, gm.created_at, gm.attachment_json,
+      f.file_name, f.mime, f.size
+    FROM group_messages gm
+    JOIN groups g ON g.id = gm.group_id
+    JOIN group_members mine ON mine.group_id = g.id AND mine.user_id = ?
+    JOIN users sender ON sender.id = gm.sender_id
+    JOIN group_message_files f ON f.message_id = gm.id
+    LEFT JOIN group_message_hides h ON h.message_id = gm.id AND h.user_id = ?
+    LEFT JOIN group_clears gc ON gc.group_id = g.id AND gc.user_id = ?
+    WHERE h.message_id IS NULL AND gm.deleted_at IS NULL
+      AND gm.id > COALESCE(gc.cleared_through_id, 0)
+    ORDER BY gm.created_at DESC, gm.id DESC`)
+    .all(req.user.id, req.user.id, req.user.id);
+  const items = [...direct.map((row) => ({ ...row, scope: 'direct' })),
+    ...groups.map((row) => ({ ...row, scope: 'group' }))]
+    .map((row) => ({
+      id: row.id,
+      scope: row.scope,
+      chatId: row.chat_id,
+      chatName: row.chat_name,
+      senderName: row.sender_name,
+      caption: row.body,
+      createdAt: row.created_at,
+      attachment: parseAttachment(row.attachment_json) || {
+        kind: 'file', name: row.file_name, mime: row.mime, size: row.size,
+      },
+    }))
+    .sort((a, b) => b.createdAt - a.createdAt || b.id - a.id);
+  res.set('Cache-Control', 'no-store').json({ items });
+});
+
 router.post('/conversations', async (req, res) => {
   const otherId = Number((req.body || {}).userId);
   const me = req.user.id;

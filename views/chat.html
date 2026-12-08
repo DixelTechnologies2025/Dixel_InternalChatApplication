@@ -1,8 +1,43 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title></title><link rel="icon" href="/img/logo.png"><link rel="stylesheet" href="/css/app.css?v=20261204-1"></head>
+<title></title><link rel="icon" href="/img/logo.png"><link rel="stylesheet" href="/css/app.css?v=20261208-5"></head>
 <body>
-<div class="app" id="app">
+<div class="app" id="app" data-view="chat">
+  <nav class="rail" aria-label="Main navigation">
+    <img class="rail-logo" src="/img/logo.png" alt="Dixel">
+    <button class="rail-item active" type="button" data-view="chat" data-tooltip="Chats" aria-label="Chats" aria-current="page">
+      <span class="rail-icon">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v12H9l-5 4V5Z"/><path d="M8 10h8M8 13h5"/></svg>
+        <span class="rail-badge hidden" id="railBadge">0</span>
+      </span>
+      <span class="rail-label">Chats</span>
+    </button>
+    <button class="rail-item" type="button" data-view="documents" data-tooltip="Documents" aria-label="Documents">
+      <span class="rail-icon">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7V3Z"/><path d="M14 3v5h5M10 13h6M10 17h6"/></svg>
+      </span>
+      <span class="rail-label">Documents</span>
+    </button>
+    <button class="rail-item" type="button" data-view="groups" data-tooltip="Groups" aria-label="Groups">
+      <span class="rail-icon">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3.5 19c.5-3 2.4-4.5 5.5-4.5s5 1.5 5.5 4.5M16 5.5a3 3 0 0 1 0 5.8M17 15c2.2.5 3.4 1.8 3.7 4"/></svg>
+      </span>
+      <span class="rail-label">Groups</span>
+    </button>
+    <button class="rail-item" type="button" data-view="unread" data-tooltip="Unread" aria-label="Unread chats">
+      <span class="rail-icon">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v12H9l-5 4V5Z"/><path d="M8 10h8M8 13h5"/></svg>
+        <span class="rail-badge hidden" id="unreadRailBadge">0</span>
+      </span>
+      <span class="rail-label">Unread</span>
+    </button>
+    <button class="rail-item" type="button" data-view="gallery" data-tooltip="Gallery" aria-label="Gallery">
+      <span class="rail-icon">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m21 15-5-5L5 20"/></svg>
+      </span>
+      <span class="rail-label">Gallery</span>
+    </button>
+  </nav>
   <aside class="side" aria-label="Conversations">
     <div class="side-head">
       <a class="brand app-brand" href="/chat"><img class="logo" src="/img/logo.png" alt="Dixel Technologies"></a>
@@ -35,7 +70,25 @@
       <img class="logo empty-logo" src="/img/logo.png" alt="Dixel Technologies">
       <p><b>Welcome</b><br>Pick a colleague to start a conversation.</p>
     </div>
-    <div class="hidden" id="chatView"></div>
+        <div class="hidden" id="chatView"></div>
+  </section>
+  <section class="module-view" id="documentsView" aria-label="Documents shared in chats">
+    <header class="module-head">
+      <button class="back module-back" type="button" aria-label="Back to previous page">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5-7 7 7 7M7 12h14"/></svg>
+      </button>
+      <h1>Documents</h1><p>Files shared in your chats</p>
+    </header>
+    <div class="module-body"><ul class="shared-files" id="documentsList"></ul></div>
+  </section>
+  <section class="module-view" id="galleryView" aria-label="Photos and videos shared in chats">
+    <header class="module-head">
+      <button class="back module-back" type="button" aria-label="Back to previous page">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5-7 7 7 7M7 12h14"/></svg>
+      </button>
+      <h1>Gallery</h1><p>Photos and videos shared in your chats</p>
+    </header>
+    <div class="module-body"><div class="gallery-grid" id="galleryGrid"></div></div>
   </section>
 </div>
 <dialog id="createGroupDialog">
@@ -136,5 +189,6 @@
     </section>
   </div>
 </dialog>
-<script src="/js/common.js?v=20261113-1"></script><script src="/js/emoji-data.js?v=20261119-1"></script><script src="/js/chat.js?v=20261204-1"></script>
+<script src="/js/common.js?v=20261113-1"></script><script src="/js/emoji-data.js?v=20261119-1"></script>
+<script src="/js/chat.js?v=20261208-3"></script><script src="/js/rail.js?v=20261208-2"></script>
 </body></html>

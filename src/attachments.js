@@ -4,10 +4,15 @@ const db = require('./db');
 const MAX_FILE_BYTES = 10 * 1024 * 1024;   // 10 MB
 const MAX_VOICE_MS = 10 * 60 * 1000;
 const MAX_CAPTION = 500;
+const VIDEO_MIME_BY_EXT = {
+  mp4: 'video/mp4', mov: 'video/quicktime', avi: 'video/x-msvideo',
+  mkv: 'video/x-matroska', webm: 'video/webm', '3gp': 'video/3gpp', m4v: 'video/mp4',
+};
 const BLOCKED_EXT = new Set(['exe', 'msi', 'bat', 'cmd', 'com', 'scr', 'pif', 'vbs', 'vbe', 'js', 'jse',
   'jar', 'ps1', 'dll', 'apk', 'reg', 'lnk', 'hta', 'html', 'htm', 'svg']);
 const INLINE_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif',
-  'audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/wav']);
+  'audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/wav',
+  ...Object.values(VIDEO_MIME_BY_EXT)]);
 
 const rawBody = express.raw({ type: () => true, limit: MAX_FILE_BYTES + 1024 });
 function parseUpload(req, res, next) {
@@ -18,16 +23,19 @@ function parseUpload(req, res, next) {
   });
 }
 
-function sniff(d) {
+function sniff(d, name) {
   const ascii = (a, b) => d.toString('latin1', a, b);
+  const ext = (String(name || '').split('.').pop() || '').toLowerCase();
+  const videoMime = VIDEO_MIME_BY_EXT[ext];
   if (d.length >= 3 && d[0] === 0xff && d[1] === 0xd8 && d[2] === 0xff) return 'image/jpeg';
   if (d.length >= 8 && d.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
   if (d.length >= 12 && ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return 'image/webp';
   if (d.length >= 12 && ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WAVE') return 'audio/wav';
+  if (d.length >= 12 && ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'AVI ') return 'video/x-msvideo';
   if (d.length >= 6 && (ascii(0, 6) === 'GIF87a' || ascii(0, 6) === 'GIF89a')) return 'image/gif';
-  if (d.length >= 4 && d[0] === 0x1a && d[1] === 0x45 && d[2] === 0xdf && d[3] === 0xa3) return 'audio/webm';
+  if (d.length >= 4 && d[0] === 0x1a && d[1] === 0x45 && d[2] === 0xdf && d[3] === 0xa3) return videoMime || 'audio/webm';
   if (d.length >= 4 && ascii(0, 4) === 'OggS') return 'audio/ogg';
-  if (d.length >= 12 && ascii(4, 8) === 'ftyp') return 'audio/mp4';
+  if (d.length >= 12 && ascii(4, 8) === 'ftyp') return videoMime || 'audio/mp4';
   if (d.length >= 3 && (ascii(0, 3) === 'ID3' || (d[0] === 0xff && (d[1] & 0xe0) === 0xe0))) return 'audio/mpeg';
   return null;
 }
@@ -43,8 +51,8 @@ function readUpload(req) {
   if (data.length > MAX_FILE_BYTES) return { error: { status: 413, message: 'Files can be up to 10 MB.' } };
   const caption = String(req.query.caption || '').replace(/\r\n/g, '\n').trim();
   if (caption.length > MAX_CAPTION) return { error: { status: 400, message: `Captions can be up to ${MAX_CAPTION} characters.` } };
-  const detected = sniff(data);
   let kind; let mime; let durationMs = null; let name = cleanName(req.query.name);
+  const detected = sniff(data, name);
 
   if (req.query.kind === 'voice') {
     if (!detected || !detected.startsWith('audio/')) return { error: { status: 415, message: 'This is not a valid voice recording.' } };
@@ -54,7 +62,9 @@ function readUpload(req) {
   } else {
     const ext = (name.split('.').pop() || '').toLowerCase();
     if (name.includes('.') && BLOCKED_EXT.has(ext)) return { error: { status: 415, message: 'This file type is not allowed.' } };
-    if (detected && detected.startsWith('image/')) { kind = 'image'; mime = detected; } else { kind = 'file'; mime = 'application/octet-stream'; }
+    if (detected && detected.startsWith('image/')) { kind = 'image'; mime = detected; }
+    else if (detected && detected.startsWith('video/')) { kind = 'video'; mime = detected; }
+    else { kind = 'file'; mime = 'application/octet-stream'; }
   }
   const meta = { kind, name, mime, size: data.length, durationMs };
   return { data, caption, kind, name, mime, durationMs, meta, json: JSON.stringify(meta) };
@@ -95,10 +105,12 @@ router.get('/attachments/:scope/:messageId', async (req, res) => {
   if (!row) return res.status(404).json({ message: 'File not found.' });
 
   const data = Buffer.from(row.data);
-  const inline = INLINE_MIME.has(row.mime) && req.query.download !== '1';
+  const ext = (String(row.file_name).split('.').pop() || '').toLowerCase();
+  const mime = row.mime === 'application/octet-stream' ? VIDEO_MIME_BY_EXT[ext] || row.mime : row.mime;
+  const inline = INLINE_MIME.has(mime) && req.query.download !== '1';
   const ascii = row.file_name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '');
   res.set({
-    'Content-Type': INLINE_MIME.has(row.mime) ? row.mime : 'application/octet-stream',
+    'Content-Type': INLINE_MIME.has(mime) ? mime : 'application/octet-stream',
     'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(row.file_name)}`,
     'Content-Security-Policy': "sandbox; default-src 'none'",
     'X-Content-Type-Options': 'nosniff',

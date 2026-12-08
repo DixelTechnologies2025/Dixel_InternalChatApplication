@@ -32,6 +32,14 @@ class Client {
     let data = {}; try { data = await r.json(); } catch (e) {}
     return { status: r.status, data, headers: r.headers };
   }
+  async upload(url, name, data) {
+    const query = new URLSearchParams({ kind: 'file', name });
+    const headers = { 'Content-Type': 'application/octet-stream', 'X-Requested-With': 'dixel', 'X-Forwarded-For': this.ip };
+    if (this.cookie) headers.Cookie = this.cookie;
+    const r = await fetch(BASE + url + '?' + query.toString(), { method: 'POST', headers, body: data });
+    let response = {}; try { response = await r.json(); } catch (e) {}
+    return { status: r.status, data: response };
+  }
 }
 const mailTokens = () => {
   const log = fs.readFileSync(path.join(tmp, 'dev-mail.log'), 'utf8');
@@ -79,6 +87,7 @@ const wsOpen = (cookie) => new Promise((res) => {
   try {
     const anon = new Client();
     ok((await anon.call('GET', '/api/employees')).status === 401, 'unauthenticated API access is rejected');
+    ok((await anon.call('GET', '/api/media')).status === 401, 'shared media requires authentication');
     ok((await anon.call('GET', '/api/auth/approval-status?email=alice@' + DOMAIN)).status === 401,
       'approval status cannot be queried by email without its private tracking cookie');
     const page = await anon.call('GET', '/chat'); ok(page.status === 302 && page.headers.get('location') === '/login.html', 'unauthenticated /chat redirects to login');
@@ -159,6 +168,7 @@ const wsOpen = (cookie) => new Promise((res) => {
     const wsC = await wsOpen(c.cookie);
     const aliceId = (await a.call('GET', '/api/auth/me')).data.user.id;
     const carolId = (await c.call('GET', '/api/auth/me')).data.user.id;
+    const mediaConversation = (await a.call('POST', '/api/conversations', { userId: carolId })).data.conversation;
     ok(!!wsA && !!wsB && !!wsC, 'authenticated WebSocket connects for simultaneous users');
     ok(await waitForEvent(wsA, (e) => e.type === 'ready') && await waitForEvent(wsB, (e) => e.type === 'ready'), 'WebSocket readiness confirms active sessions');
     ok(wsA.events.find((e) => e.type === 'ready').online.includes(bobId), 'online presence includes the other signed-in employee');
@@ -204,6 +214,30 @@ const wsOpen = (cookie) => new Promise((res) => {
       'new group member can read group membership');
     ok((await a.call('DELETE', `/api/groups/${group.id}/members/${carolId}`)).status === 200,
       'group members can be removed transactionally');
+
+    const mediaGroupResult = await a.call('POST', '/api/groups', { name: 'Media Chat', memberIds: [bobId] });
+    const mediaGroup = mediaGroupResult.data.group;
+    const directDocument = await a.upload(`/api/conversations/${mediaConversation.id}/attachments`, 'plans.pdf', Buffer.from('project plans'));
+    const directPhoto = await a.upload(`/api/conversations/${mediaConversation.id}/attachments`, 'photo.jpg',
+      Buffer.from([0xff, 0xd8, 0xff, 0x00]));
+    const groupVideo = await a.upload(`/api/groups/${mediaGroup.id}/attachments`, 'meeting.mp4',
+      Buffer.from('000000186674797069736f6d0000020069736f6d69736f32', 'hex'));
+    ok(directDocument.status === 201 && directPhoto.status === 201 && groupVideo.status === 201, 'direct and group attachments are stored');
+    const sharedMedia = (await a.call('GET', '/api/media')).data.items;
+    ok(sharedMedia.some((item) => item.scope === 'direct' && item.attachment.name === 'plans.pdf') &&
+      sharedMedia.some((item) => item.scope === 'direct' && item.attachment.kind === 'image' && item.attachment.name === 'photo.jpg') &&
+      sharedMedia.some((item) => item.scope === 'group' && item.chatId === mediaGroup.id &&
+        item.attachment.kind === 'video' && item.attachment.mime === 'video/mp4'),
+    'shared media lists direct documents, photos, and playable group videos');
+    const videoResponse = await a.call('GET', `/api/attachments/group/${groupVideo.data.message.id}`);
+    ok(videoResponse.status === 200 && videoResponse.headers.get('content-type') === 'video/mp4' &&
+      videoResponse.headers.get('content-disposition').startsWith('inline'),
+    'shared videos are served inline with a playable content type');
+    ok(!(await c.call('GET', '/api/media')).data.items.some((item) => item.scope === 'group' && item.chatId === mediaGroup.id),
+      'shared media does not reveal groups to non-members');
+    await b.call('POST', `/api/groups/${mediaGroup.id}/clear`, {});
+    ok(!(await b.call('GET', '/api/media')).data.items.some((item) => item.scope === 'group' && item.chatId === mediaGroup.id),
+      'shared media respects a member clearing their group chat');
 
     wsA.send(JSON.stringify({ type: 'typing', conversationId: conv.id, typing: true, recipientId: carolId }));
     ok(await waitForEvent(wsB, (e) => e.type === 'typing' && e.conversationId === conv.id && e.userId === aliceId && e.typing),

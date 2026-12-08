@@ -2,7 +2,7 @@
   const { api, el, avatar, initials, updateAvatar } = D;
   const $ = (id) => document.getElementById(id);
   const state = {
-    me: null, tab: 'chats', convs: [], selfChat: null, groups: [], people: [], active: null,
+    me: null, tab: 'chats', convs: [], selfChat: null, groups: [], people: [], mediaItems: [], active: null,
     messages: [], hasMore: false, otherRead: 0, firstUnreadId: null, ws: null, retry: 0, online: new Set(),
     typingTimer: 0, otherTypingTimer: 0, isTyping: false, otherTyping: false,
     profilePhotoReady: false, profileDraft: null, profileEditing: new Set(), profileErrors: {},
@@ -726,14 +726,19 @@
   function renderList() {
     const list = $('list'); list.replaceChildren(); renderTotals();
     const q = $('q').value.trim().toLowerCase();
-    if (state.tab === 'chats') {
+    const view = $('app').dataset.view || 'chat';
+    if (state.tab !== 'people' || view !== 'chat') {
+      const groupsOnly = view === 'groups';
+      const unreadOnly = view === 'unread';
       const items = [
-        ...state.convs.filter((c) => !c.self && (!q || (c.other.fullName + ' ' + (c.other.department || '')).toLowerCase().includes(q)))
+        ...state.convs.filter((c) => !groupsOnly && !c.self && (!unreadOnly || c.unread > 0) &&
+          (!q || (c.other.fullName + ' ' + (c.other.department || '')).toLowerCase().includes(q)))
           .map((conversation) => ({ kind: 'direct', conversation, time: conversation.lastMessage.createdAt, sortId: conversation.lastMessage.id })),
-        ...state.groups.filter((g) => !q || g.name.toLowerCase().includes(q))
+        ...state.groups.filter((g) => (!unreadOnly || g.unread > 0) && (!q || g.name.toLowerCase().includes(q)))
           .map((group) => ({ kind: 'group', group, time: group.lastMessage ? group.lastMessage.createdAt : group.createdAt, sortId: group.lastMessage ? group.lastMessage.id : group.id })),
       ].sort((a, b) => b.time - a.time || b.sortId - a.sortId);
-      const selfMatches = !q || ('you me ' + state.me.fullName).toLowerCase().includes(q);
+      const selfMatches = view === 'chat' && !unreadOnly && !groupsOnly &&
+        (!q || ('you me ' + state.me.fullName).toLowerCase().includes(q));
       if (selfMatches && state.selfChat) {
         const c = state.selfChat;
         const name = el('span', { class: 'name' }, [document.createTextNode('You '), el('small', { text: '(Me)' })]);
@@ -751,8 +756,10 @@
         list.append(el('li', {}, [button]));
       }
       if (!items.length && !(selfMatches && state.selfChat)) {
-        list.append(el('li', { class: 'empty' }, [el('b', { text: q ? 'No chats match your search' : 'No conversations yet' }),
-          document.createTextNode(q ? 'Try the Employees tab to find a colleague.' : 'Open the Employees tab and pick a colleague to say hello.')]));
+        const emptyTitle = q ? 'No chats match your search' : groupsOnly ? 'No groups yet' : unreadOnly ? 'No unread chats' : 'No conversations yet';
+        const emptyHint = q ? 'Try a different search.' : groupsOnly ? 'Create a group to start chatting with multiple colleagues.' :
+          unreadOnly ? 'You are all caught up.' : 'Open the Employees tab and pick a colleague to say hello.';
+        list.append(el('li', { class: 'empty' }, [el('b', { text: emptyTitle }), document.createTextNode(emptyHint)]));
         return;
       }
       items.forEach((item) => {
@@ -836,7 +843,11 @@
     state.people = (await api('/employees?q=' + encodeURIComponent(q))).employees;
   }
   async function refreshSide() {
-    try { if (state.tab === 'chats') await Promise.all([loadConvs(), loadGroups()]); else await loadPeople(); renderList(); }
+    try {
+      if (state.tab === 'people' && $('app').dataset.view === 'chat') await loadPeople();
+      else await Promise.all([loadConvs(), loadGroups()]);
+      renderList();
+    }
     catch (e) { handleErr(e); }
   }
   function setTab(t) {
@@ -844,6 +855,88 @@
     $('tabChats').setAttribute('aria-selected', String(t === 'chats'));
     $('tabPeople').setAttribute('aria-selected', String(t === 'people'));
     refreshSide();
+  }
+  function attachmentCategory(item) {
+    const attachment = item.attachment || {};
+    const name = String(attachment.name || '');
+    const videoExt = /\.(mp4|mov|avi|mkv|webm|3gp|m4v)$/i.test(name);
+    if (attachment.kind === 'image' || String(attachment.mime || '').startsWith('image/')) return 'image';
+    if (attachment.kind === 'video' || String(attachment.mime || '').startsWith('video/') || videoExt) return 'video';
+    if (attachment.kind === 'voice' || String(attachment.mime || '').startsWith('audio/')) return null;
+    return 'document';
+  }
+  function mediaUrl(item) {
+    return '/api/attachments/' + item.scope + '/' + encodeURIComponent(item.id);
+  }
+  function mediaStatus(container, message) {
+    const tag = container.id === 'documentsList' ? 'li' : 'p';
+    container.replaceChildren(el(tag, { class: 'module-status', text: message }));
+  }
+  function renderMedia() {
+    const documents = $('documentsList'), gallery = $('galleryGrid');
+    if (!documents || !gallery) return;
+    const files = state.mediaItems.map((item) => ({ item, category: attachmentCategory(item) }));
+    const docs = files.filter((entry) => entry.category === 'document');
+    const media = files.filter((entry) => entry.category === 'image' || entry.category === 'video');
+    documents.replaceChildren();
+    gallery.replaceChildren();
+    if (!docs.length) documents.append(el('li', { class: 'module-status', text: 'No documents shared in your chats yet.' }));
+    docs.forEach(({ item }) => {
+      const attachment = item.attachment;
+      const meta = [item.chatName, new Date(item.createdAt).toLocaleDateString(), fmtBytes(attachment.size || 0)].join(' · ');
+      documents.append(el('li', { class: 'shared-file' }, [
+        el('span', { class: 'shared-file-icon', 'aria-hidden': 'true' }, [
+          el('svg', { viewBox: '0 0 24 24' }, [
+            el('path', { d: 'M7 3h7l5 5v13H7V3Z' }),
+            el('path', { d: 'M14 3v5h5M10 13h6M10 17h6' }),
+          ]),
+        ]),
+        el('div', { class: 'shared-file-info' }, [
+          el('b', { text: attachment.name || 'Shared file' }),
+          el('span', { text: meta }),
+        ]),
+        el('a', { href: mediaUrl(item) + '?download=1', download: attachment.name || 'file', text: 'Download' }),
+      ]));
+    });
+    if (!media.length) gallery.append(el('p', { class: 'module-status', text: 'No photos or videos shared in your chats yet.' }));
+    media.forEach(({ item, category }) => {
+      const attachment = item.attachment;
+      const preview = category === 'image'
+        ? el('img', { class: 'gallery-preview', src: mediaUrl(item), alt: attachment.name || 'Shared photo', loading: 'lazy' })
+        : el('video', { class: 'gallery-preview', src: mediaUrl(item), controls: true, preload: 'metadata', playsinline: true });
+      gallery.append(el('article', { class: 'gallery-card' }, [
+        preview,
+        el('div', { class: 'gallery-meta' }, [
+          el('b', { text: attachment.name || 'Shared media' }),
+          el('span', { text: item.chatName + ' · ' + new Date(item.createdAt).toLocaleDateString() }),
+        ]),
+      ]));
+    });
+  }
+  async function loadMedia() {
+    const target = $('app').dataset.view === 'gallery' ? $('galleryGrid') : $('documentsList');
+    mediaStatus(target, 'Loading shared files…');
+    try {
+      state.mediaItems = (await api('/media')).items;
+      renderMedia();
+    } catch (e) {
+      mediaStatus(target, e.message || 'Could not load shared files.');
+      handleErr(e);
+    }
+  }
+  async function changeRailView(view) {
+    const isList = view === 'chat' || view === 'groups' || view === 'unread';
+    document.querySelector('.tabs').classList.toggle('hidden', view !== 'chat');
+    $('q').placeholder = view === 'groups' ? 'Search groups' : view === 'unread' ? 'Search unread chats' : 'Search by name or department';
+    if (isList) {
+      state.tab = 'chats';
+      $('tabChats').setAttribute('aria-selected', 'true');
+      $('tabPeople').setAttribute('aria-selected', 'false');
+      await refreshSide();
+    } else if (view === 'documents' || view === 'gallery') {
+      state.tab = 'chats';
+      await loadMedia();
+    }
   }
   function handleErr(e) {
     if (e.status === 401) return location.replace('/login.html');
@@ -1157,7 +1250,7 @@
     const view = $('chatView'); view.replaceChildren();
     const head = el('div', { class: 'pane-head' }, [
       el('button', { class: 'back', type: 'button', 'aria-label': 'Back to conversations', onclick: closeChat }, [
-        el('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, [el('path', { d: 'm14 5-7 7 7 7M7 12h14' })]),
+        svgIcon(['m14 5-7 7 7 7M7 12h14']),
       ]),
       avatar(other, true, false),
       el('div', { class: 't' }, [el('b', { text: self ? 'You' : other.fullName }), el('span', { id: 'subtitle' })]),
@@ -1217,7 +1310,7 @@
     const view = $('chatView'); view.replaceChildren();
     const head = el('div', { class: 'pane-head' }, [
       el('button', { class: 'back', type: 'button', 'aria-label': 'Back to conversations', onclick: closeChat }, [
-        el('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, [el('path', { d: 'm14 5-7 7 7 7M7 12h14' })]),
+        svgIcon(['m14 5-7 7 7 7M7 12h14']),
       ]),
       groupAvatar(group, 'sm'),
       el('div', { class: 't' }, [
@@ -2115,6 +2208,9 @@
     if (state.me.role === 'admin') $('adminLink').classList.remove('hidden');
     $('tabChats').addEventListener('click', () => setTab('chats'));
     $('tabPeople').addEventListener('click', () => setTab('people'));
+    window.addEventListener('app:viewchange', (event) => {
+      changeRailView(event.detail).catch(handleErr);
+    });
     $('newGroup').addEventListener('click', openCreateGroup);
     $('createGroupForm').addEventListener('submit', createGroup);
     $('cancelGroupCreate').addEventListener('click', () => $('createGroupDialog').close());
