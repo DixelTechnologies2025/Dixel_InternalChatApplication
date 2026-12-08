@@ -795,8 +795,10 @@
           avatar(c.other, false, true),
           el('div', { class: 'meta' }, [
             el('div', { class: 'top' }, [el('span', { class: 'name', text: c.other.fullName }), el('span', { class: 'time', text: listTime(c.lastMessage.createdAt) })]),
-            el('div', { class: 'prev' }, [el('span', { text: (mine ? 'You: ' : '') + c.lastMessage.text.replace(/\s+/g, ' ') }),
-              c.unread ? el('span', { class: 'badge', text: c.unread }) : document.createTextNode('')]),(mine ? 'You: ' : '') + previewText(c.lastMessage)
+            el('div', { class: 'prev' }, [
+              el('span', { text: (mine ? 'You: ' : '') + previewText(c.lastMessage) }),
+              c.unread ? el('span', { class: 'badge', text: c.unread }) : document.createTextNode(''),
+            ]),
           ]),
         ]);
         list.append(el('li', {}, [btn]));
