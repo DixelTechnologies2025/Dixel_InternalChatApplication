@@ -743,8 +743,9 @@ tbody tr:hover td { background: #f8faff; }
 .attach-menu .am-camera .att-icon { color: #FF2E74; }
 .attach-menu .am-audio .att-icon { color: #FF7A33; }
 
-.attach-tray { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--line); background: #F3F8FD; }
+.attach-tray { display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); background: #F3F8FD; }
 .attach-tray.sending { opacity: .6; pointer-events: none; }
+.attach-item { display: flex; min-width: 0; align-items: center; gap: 12px; }
 .tray-thumb { display: grid; width: 52px; height: 52px; flex: none; place-items: center; overflow: hidden; border-radius: 8px; color: #234EA9; background: #E6F1FC; }
 .tray-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .tray-meta { min-width: 0; flex: 1; }
@@ -763,12 +764,31 @@ tbody tr:hover td { background: #f8faff; }
 .rec-hint { flex: 1; color: var(--muted); font-size: var(--text-small); }
 .composer .rec-send { display: grid; }
 
-.bub .att-image-link { display: block; margin: 0 0 6px; }
+.bub .att-image-link { display: block; margin: 0 0 6px; cursor: zoom-in; }
 .bub .att-image { display: block; width: auto; max-width: min(320px, 100%); height: auto; max-height: 320px; min-width: 120px; min-height: 80px; border-radius: 8px; background: #E6F1FC; object-fit: cover; }
-.bub .att-file { display: flex; min-width: 220px; align-items: center; gap: 12px; margin: 0 0 6px; padding: 10px 12px; border-radius: 10px; color: var(--text); background: rgba(35, 78, 169, .08); text-decoration: none; }
-.bub .att-file:hover { background: rgba(35, 78, 169, .14); }
-.att-file-icon { display: grid; width: 40px; height: 40px; flex: none; place-items: center; border-radius: 8px; color: #fff; background: #234EA9; }
-.att-file-icon .att-icon { width: 22px; height: 22px; }
+.image-preview-dialog { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; padding: 0; overflow: hidden; border: 0; color: #fff; background: transparent; }
+.image-preview-dialog::backdrop { background: rgba(0, 0, 0, .94); }
+.image-preview-stage { position: relative; display: grid; width: 100%; height: 100%; place-items: center; }
+.image-preview-stage > img { display: block; max-width: calc(100vw - 40px); max-height: calc(100dvh - 40px); object-fit: contain; }
+.image-preview-actions { position: absolute; z-index: 1; top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); display: flex; gap: 10px; }
+.image-preview-action { display: grid; width: 44px; height: 44px; place-items: center; padding: 0; border: 0; border-radius: 50%; color: #fff; background: rgba(255, 255, 255, .18); cursor: pointer; }
+.image-preview-action:hover { background: rgba(255, 255, 255, .32); }
+.image-preview-action svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.bub .att-file { display: block; min-width: 240px; margin: 0 0 6px; overflow: hidden; border-radius: 10px; color: var(--text); background: rgba(35, 78, 169, .08); }
+.att-file-top { display: flex; align-items: center; gap: 12px; padding: 10px 12px; }
+.att-file-icon { display: grid; width: 40px; height: 48px; flex: none; place-items: center; border-radius: 8px; color: #fff; background: #234EA9; }
+.att-file-ext { font-size: 11px; font-weight: 800; letter-spacing: .03em; line-height: 1; }
+.att-file-icon.ft-pdf { background: #C9342F; }
+.att-file-icon.ft-word { background: #2B6CD4; }
+.att-file-icon.ft-excel { background: #168A45; }
+.att-file-icon.ft-ppt { background: #D2601A; }
+.att-file-icon.ft-zip { background: #7A6A4F; }
+.att-file-icon.ft-text { background: #64748B; }
+.att-file-actions { display: flex; border-top: 1px solid rgba(35, 78, 169, .18); }
+.att-file-btn { flex: 1; padding: 9px 8px; color: #234EA9; font-size: 14px; font-weight: 650; text-align: center; text-decoration: none; }
+.att-file-btn + .att-file-btn { border-left: 1px solid rgba(35, 78, 169, .18); }
+.att-file-btn:hover { background: rgba(35, 78, 169, .1); }
+.att-file-btn:focus-visible { outline: 3px solid #3173CA; outline-offset: -3px; }
 .att-file-meta { min-width: 0; }
 .att-file-meta b, .att-file-meta span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .att-file-meta b { max-width: 260px; font-size: 14px; }
@@ -888,6 +908,13 @@ tbody tr:hover td { background: #f8faff; }
 .shared-files { display: grid; max-width: 920px; gap: 10px; margin: 0 auto; padding: 0; list-style: none; }
 .shared-file { display: flex; min-width: 0; align-items: center; gap: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
 .shared-file-icon { display: grid; width: 42px; height: 42px; flex: none; place-items: center; border-radius: 9px; color: var(--brand); background: var(--accent-soft); }
+.shared-file-icon.ft-pdf { color: #fff; background: #C9342F; }
+.shared-file-icon.ft-word { color: #fff; background: #2B6CD4; }
+.shared-file-icon.ft-excel { color: #fff; background: #168A45; }
+.shared-file-icon.ft-ppt { color: #fff; background: #D2601A; }
+.shared-file-icon.ft-zip { color: #fff; background: #7A6A4F; }
+.shared-file-icon.ft-text { color: #fff; background: #64748B; }
+.shared-file-ext { font-size: 11px; font-weight: 800; letter-spacing: .03em; line-height: 1; }
 .shared-file-icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .shared-file-info { min-width: 0; flex: 1; }
 .shared-file-info b, .shared-file-info span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

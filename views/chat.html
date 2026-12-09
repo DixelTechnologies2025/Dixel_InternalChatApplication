@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title></title><link rel="icon" href="/img/logo.png"><link rel="stylesheet" href="/css/app.css?v=20261208-5"></head>
+<title></title><link rel="icon" href="/img/logo.png"><link rel="stylesheet" href="/css/app.css?v=20261209-5"></head>
 <body>
 <div class="app" id="app" data-view="chat">
   <nav class="rail" aria-label="Main navigation">
@@ -189,6 +189,19 @@
     </section>
   </div>
 </dialog>
+<dialog id="imagePreviewDialog" class="image-preview-dialog" aria-label="Image preview">
+  <div class="image-preview-stage">
+    <div class="image-preview-actions">
+      <a id="imagePreviewDownload" class="image-preview-action" aria-label="Download image" title="Download image">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 20h14"/></svg>
+      </a>
+      <button id="closeImagePreview" class="image-preview-action" type="button" aria-label="Close image" title="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <img id="imagePreviewImage" alt="">
+  </div>
+</dialog>
 <script src="/js/common.js?v=20261113-1"></script><script src="/js/emoji-data.js?v=20261119-1"></script>
-<script src="/js/chat.js?v=20261208-3"></script><script src="/js/rail.js?v=20261208-2"></script>
+<script src="/js/chat.js?v=20261209-4"></script><script src="/js/rail.js?v=20261208-2"></script>
 </body></html>

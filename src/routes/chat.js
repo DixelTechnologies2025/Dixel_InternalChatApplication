@@ -54,9 +54,10 @@ router.get('/employees', async (req, res) => {
   const like = `%${q.replace(/[%_\\]/g, '\\$&')}%`;
   const rows = await db.prepare(`SELECT u.*,
     (SELECT updated_at FROM user_avatars WHERE user_id = u.id) AS avatar_version
-    FROM users u WHERE status = 'active' AND role != 'admin' AND id != ?
+    FROM users u WHERE status = 'active' AND id != ?
+    AND (? = 0 OR u.role != 'admin')
     AND (? = '' OR lower(full_name) LIKE ? ESCAPE '\\' OR lower(COALESCE(department,'')) LIKE ? ESCAPE '\\')
-    ORDER BY full_name COLLATE NOCASE LIMIT 200`).all(req.user.id, q, like, like);
+    ORDER BY full_name COLLATE NOCASE LIMIT 200`).all(req.user.id, req.user.role === 'admin' ? 1 : 0, q, like, like);
   res.json({ employees: rows.map((user) => userCard(user)) });
 });
 

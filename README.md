@@ -42,12 +42,10 @@ omitted, local development uses the SQLite file selected by `DB_PATH` (default
 ## Creating and approving employee accounts
 Two ways, both under **Admin** (button at the top of the chat sidebar, or `/admin`):
 
-1. **Invite list (recommended):** add the employee's company email (optionally Employee ID and department). When they sign up with matching details, they are activated automatically if `AUTO_APPROVE_INVITED=true`. If you set an Employee ID on the invite, they must enter the same ID at sign-up.
-2. **Manual approval:** an employee with a company email can sign up and immediately appears as *pending* until you click **Approve** under "Waiting for approval".
+1. **Optional invite:** an administrator can add a company email to the invite list (optionally Employee ID and department) before signup.
+2. **Approval:** valid company emails can request an account; requests appear as *pending* until approved. Matching invited employees are activated automatically if `AUTO_APPROVE_INVITED=true`. If an invited Employee ID does not match, the request remains pending. Set `AUTO_APPROVE_INVITED=false` to require manual approval for everyone.
 
-Set `AUTO_APPROVE_INVITED=false` to require manual approval for everyone.
-
-Employees sign up at `/signup.html` and can sign in at `/login.html` after an administrator approves their account. Matching invited employees can sign in immediately.
+Employees sign up at `/signup.html` and can sign in at `/login.html` after an administrator approves their account. Matching invited employees can sign in immediately when automatic approval is enabled.
 
 ## Production checklist
 - Serve over HTTPS (reverse proxy such as nginx/Caddy) and set `APP_URL=https://...`, `COOKIE_SECURE=true`, `TRUST_PROXY=true`, `NODE_ENV=production`.

@@ -106,13 +106,15 @@ router.get('/attachments/:scope/:messageId', async (req, res) => {
 
   const data = Buffer.from(row.data);
   const ext = (String(row.file_name).split('.').pop() || '').toLowerCase();
-  const mime = row.mime === 'application/octet-stream' ? VIDEO_MIME_BY_EXT[ext] || row.mime : row.mime;
-  const inline = INLINE_MIME.has(mime) && req.query.download !== '1';
+    const isPdf = ext === 'pdf' && data.subarray(0, 1024).includes('%PDF'); // real PDFs can be opened with "View"
+  const mime = isPdf ? 'application/pdf' : row.mime === 'application/octet-stream' ? VIDEO_MIME_BY_EXT[ext] || row.mime : row.mime;
+  const inline = (INLINE_MIME.has(mime) || isPdf) && req.query.download !== '1';
   const ascii = row.file_name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '');
   res.set({
-    'Content-Type': INLINE_MIME.has(mime) ? mime : 'application/octet-stream',
+    'Content-Type': isPdf || INLINE_MIME.has(mime) ? mime : 'application/octet-stream',
     'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(row.file_name)}`,
-    'Content-Security-Policy': "sandbox; default-src 'none'",
+    // Chrome's PDF viewer does not work inside a CSP sandbox, so PDFs opened with "View" get a locked-down policy without it.
+    'Content-Security-Policy': isPdf && inline ? "default-src 'none'; object-src 'self'; style-src 'unsafe-inline'" : "sandbox; default-src 'none'",
     'X-Content-Type-Options': 'nosniff',
     'Cache-Control': 'private, max-age=86400',
     'Accept-Ranges': 'bytes',

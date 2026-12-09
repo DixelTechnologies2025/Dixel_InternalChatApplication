@@ -8,7 +8,7 @@
     profilePhotoReady: false, profileDraft: null, profileEditing: new Set(), profileErrors: {},
     groupPhotoReady: false, groupPhotoAdmin: false,
     attendance: null, attendanceBusy: false,
-        pending: null, rec: null, sendingFile: false,
+        pending: [], rec: null, sendingFile: false,
   };
 
   let emojiPicker = null;
@@ -83,8 +83,10 @@
     grid.replaceChildren();
     if (!items.length) { grid.append(el('div', { class: 'emoji-empty', text: 'No emoji found' })); return; }
     items.forEach((item) => {
-      const button = el('button', { class: 'emoji-item', type: 'button', text: item.emoji, 'aria-label': item.name, title: item.name });
-      button.addEventListener('click', () => {
+            const button = el('button', { class: 'emoji-item', type: 'button', text: item.emoji, 'aria-label': item.name, title: item.name });
+      // A mouse press must not move keyboard focus onto the emoji button, otherwise Enter "clicks" it again.
+      button.addEventListener('mousedown', (event) => event.preventDefault());
+      button.addEventListener('click', (event) => {
         rememberEmoji(item.emoji);
         if (pickerPick) pickerPick(item.emoji);
         else if (pickerTarget) {
@@ -104,8 +106,7 @@
   }
   function openEmojiPicker(trigger, anchor, target, onPick) {
     if (emojiPicker && emojiPickerTrigger === trigger) { closeEmojiUi(); return; }
-    closeEmojiUi();
-        resetChatExtras();
+        closeEmojiUi();
     emojiPickerTrigger = trigger; pickerTarget = target; pickerPick = onPick || null; pickerCategory = 'Recent'; pickerQuery = '';
     emojiPicker = el('div', { class: 'emoji-picker', role: 'dialog', 'aria-label': 'Emoji picker' });
     const tabs = el('div', { class: 'emoji-tabs' });
@@ -128,7 +129,12 @@
   }
   function composerEmojiButton(textarea) {
     const button = el('button', { class: 'emoji-trigger', type: 'button', 'aria-label': 'Emoji', 'aria-haspopup': 'dialog', text: '☺' });
-    button.addEventListener('click', (event) => { event.stopPropagation(); openEmojiPicker(button, button, textarea); });
+        button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      openEmojiPicker(button, button, textarea);
+      // Mouse click on desktop: keep the cursor in the message box so Enter sends the message.
+      if (event.detail > 0 && emojiPicker && window.matchMedia('(pointer: fine)').matches) textarea.focus({ preventScroll: true });
+    });
     return button;
   }
     // ---------- attachments & voice messages ----------
@@ -145,6 +151,7 @@
     doc: ['M7 3h7l5 5v13H7z', 'M14 3v5h5'],
     photo: ['M4 5h16v14H4z', 'M4 16l5-5 4 4 3-3 4 4', 'M9 9.5h.01'],
     close: ['M6 6l12 12M18 6 6 18'],
+    download: ['M12 3v12', 'm7 10 5 5 5-5', 'M5 20h14'],
     menuDoc: ['M6 2h8l6 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z'],
     menuPhoto: ['M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM6 17l4-5 3 3.5 2-2.5 3 4Z'],
     menuCamera: ['M4 7h3l1.5-2h7L17 7h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2ZM12 9a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z'],
@@ -169,39 +176,57 @@
   }
   function syncComposer() {
     const composer = document.querySelector('.composer'), ta = $('composerText');
-    if (composer && ta) composer.classList.toggle('show-mic', !ta.value.trim() && !state.pending);
+    if (composer && ta) composer.classList.toggle('show-mic', !ta.value.trim() && !state.pending.length);
   }
   function resetChatExtras() {
-    state.pending = null;
+    state.pending = [];
     if (state.rec) stopRecording(true);
     if (cameraUi) cameraUi.querySelector('.cam-close').click();
     voiceAudio.forEach((audio) => audio.pause());
     voiceAudio.clear();
   }
-  function setPending(file) {
-    if (!file) return;
-    if (!file.size) return toast('This file is empty.');
-    if (file.size > MAX_UPLOAD) return toast('Files can be up to 10 MB.');
-    state.pending = file;
+  function setPending(files, category) {
+    let added = 0;
+    Array.from(files || []).forEach((file) => {
+      if (!file.size) { toast(`${file.name}: This file is empty.`); return; }
+      if (file.size > MAX_UPLOAD) { toast(`${file.name}: Files can be up to 10 MB.`); return; }
+      if (!allowedFor(file, category)) { toast(`${file.name}: ${CAT_MSG[category]}`); return; }
+      state.pending.push(file);
+      added++;
+    });
+    if (!added) return;
     renderTray(); syncComposer();
     const ta = $('composerText'); if (ta) ta.focus();
   }
   function renderTray() {
     const tray = $('attachTray'), ta = $('composerText'); if (!tray) return;
-    const file = state.pending;
-    tray.replaceChildren(); tray.classList.toggle('hidden', !file);
-    if (ta && !ta.disabled) ta.placeholder = file ? 'Add a caption (optional)' : 'Type a message';
-    if (!file) return;
-    const isImage = /^image\/(jpeg|png|webp|gif)$/.test(file.type);
-    const thumb = el('span', { class: 'tray-thumb' }, [svgIcon(isImage ? ICONS.photo : ICONS.doc)]);
-    if (isImage) {
-      const reader = new FileReader();
-      reader.onload = () => { if (state.pending === file) thumb.replaceChildren(el('img', { src: reader.result, alt: '' })); };
-      reader.readAsDataURL(file);
-    }
-    tray.append(thumb,
-      el('div', { class: 'tray-meta' }, [el('b', { text: file.name }), el('span', { text: fmtBytes(file.size) + ' · add a caption if you like, then press send' })]),
-      el('button', { class: 'tray-remove', type: 'button', 'aria-label': 'Remove attachment', onclick: () => { state.pending = null; renderTray(); syncComposer(); } }, [svgIcon(ICONS.close)]));
+    const files = state.pending;
+    tray.replaceChildren(); tray.classList.toggle('hidden', !files.length);
+    if (ta && !ta.disabled) ta.placeholder = files.length ? 'Add a caption (optional)' : 'Type a message';
+    files.forEach((file) => {
+      const isImage = /^image\/(jpeg|png|webp|gif)$/.test(file.type);
+      const thumb = el('span', { class: 'tray-thumb' }, [svgIcon(isImage ? ICONS.photo : ICONS.doc)]);
+      if (isImage) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (state.pending.includes(file) && tray.contains(thumb)) thumb.replaceChildren(el('img', { src: reader.result, alt: '' }));
+        };
+        reader.readAsDataURL(file);
+      }
+      const remove = el('button', {
+        class: 'tray-remove', type: 'button', 'aria-label': `Remove ${file.name}`,
+        onclick: () => {
+          const index = state.pending.indexOf(file);
+          if (index >= 0) state.pending.splice(index, 1);
+          renderTray(); syncComposer();
+        },
+      }, [svgIcon(ICONS.close)]);
+      tray.append(el('div', { class: 'attach-item' }, [
+        thumb,
+        el('div', { class: 'tray-meta' }, [el('b', { text: file.name }), el('span', { text: fmtBytes(file.size) + ' · add a caption if you like, then press send' })]),
+        remove,
+      ]));
+    });
   }
   async function uploadAttachment(active, blob, opts) {
     const params = new URLSearchParams({ kind: opts.kind, name: opts.name || 'file' });
@@ -218,15 +243,25 @@
     if (active.kind === 'group') addGroupMessage(data.message); else addMessage(data.message);
   }
   async function sendPending() {
-    const file = state.pending, active = state.active, ta = $('composerText'), btn = $('sendBtn'), tray = $('attachTray');
-    if (!file || !active || state.sendingFile) return;
+    const files = state.pending.slice(), active = state.active, ta = $('composerText'), btn = $('sendBtn'), tray = $('attachTray');
+    if (!files.length || !active || state.sendingFile) return;
     const caption = ta.value.trim();
     if (caption.length > 500) return toast('Captions can be up to 500 characters.');
     state.sendingFile = true; btn.disabled = true; if (tray) tray.classList.add('sending');
     try {
-      await uploadAttachment(active, file, { kind: 'file', name: file.name, caption });
-      if (state.pending === file) { state.pending = null; ta.value = ''; renderTray(); syncComposer(); }
-    } catch (e) { handleErr(e); } finally {
+      for (const file of files) {
+        try {
+          await uploadAttachment(active, file, { kind: 'file', name: file.name, caption });
+          const index = state.pending.indexOf(file);
+          if (index >= 0) state.pending.splice(index, 1);
+        } catch (e) {
+          if (e.status === 401) { handleErr(e); break; }
+          toast(`${file.name}: ${e.message || 'Upload failed.'}`);
+        }
+      }
+      if (!state.pending.length) ta.value = '';
+      renderTray(); syncComposer();
+    } finally {
       state.sendingFile = false; btn.disabled = false; if (tray) tray.classList.remove('sending');
     }
   }
@@ -320,7 +355,7 @@
       canvas.toBlob((blob) => {
         close();
         if (!blob) return toast('Could not take the photo.');
-        setPending(new File([blob], 'photo-' + Date.now() + '.jpg', { type: 'image/jpeg' }));
+        setPending([new File([blob], 'photo-' + Date.now() + '.jpg', { type: 'image/jpeg' })], 'media');
       }, 'image/jpeg', 0.9);
     });
     const closeBtn = el('button', { class: 'cam-close', type: 'button', 'aria-label': 'Close camera', onclick: close }, [svgIcon(ICONS.close)]);
@@ -330,10 +365,10 @@
   }
   function buildComposer(ta, send) {
     resetChatExtras();
-        const docInput = el('input', { type: 'file', class: 'sr', accept: '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.rtf,.odt,.ods,.odp,.zip,.rar,.7z', tabindex: '-1', 'aria-hidden': 'true' });
-        const photoInput = el('input', { type: 'file', class: 'sr', accept: 'image/*,video/*', tabindex: '-1', 'aria-hidden': 'true' });
+        const docInput = el('input', { type: 'file', class: 'sr', accept: '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.rtf,.odt,.ods,.odp,.zip,.rar,.7z', multiple: true, tabindex: '-1', 'aria-hidden': 'true' });
+        const photoInput = el('input', { type: 'file', class: 'sr', accept: 'image/*,video/*', multiple: true, tabindex: '-1', 'aria-hidden': 'true' });
 
-    const audioInput = el('input', { type: 'file', class: 'sr', accept: 'audio/*', tabindex: '-1', 'aria-hidden': 'true' });
+    const audioInput = el('input', { type: 'file', class: 'sr', accept: 'audio/*', multiple: true, tabindex: '-1', 'aria-hidden': 'true' });
     const clip = el('button', { class: 'attach-trigger', type: 'button', 'aria-label': 'Attach a file', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, [svgIcon(ICONS.clip)]);
     const menu = el('div', { class: 'attach-menu hidden', role: 'menu' });
     const pick = (input) => { menu.classList.add('hidden'); clip.setAttribute('aria-expanded', 'false'); input.click(); };
@@ -349,10 +384,8 @@
       clip.setAttribute('aria-expanded', String(open));
     });
             [[docInput, 'doc'], [photoInput, 'media'], [audioInput, 'audio']].forEach(([input, cat]) => input.addEventListener('change', () => {
-      const file = input.files && input.files[0]; input.value = '';
-      if (!file) return;
-      if (!allowedFor(file, cat)) return toast(CAT_MSG[cat]);
-      setPending(file);
+      const files = Array.from(input.files || []); input.value = '';
+      setPending(files, cat);
     }));
     const mic = el('button', { class: 'mic-button', id: 'micBtn', type: 'button', 'aria-label': 'Record a voice message' }, [svgIcon(ICONS.mic)]);
     mic.addEventListener('click', startRecording);
@@ -377,6 +410,42 @@
   function attachmentUrl(m, download) {
     const scope = state.active && state.active.kind === 'group' ? 'group' : 'direct';
     return '/api/attachments/' + scope + '/' + m.id + (download ? '?download=1' : '');
+  }
+  function enableSavePicker(link, name) {
+    link.addEventListener('click', (event) => {
+      if (typeof window.showSaveFilePicker !== 'function') return;
+      event.preventDefault();
+      (async () => {
+        try {
+          const handle = await window.showSaveFilePicker({ suggestedName: name });
+          const response = await fetch(link.href, { credentials: 'same-origin' });
+          if (!response.ok) throw new Error('Could not download this file.');
+          const writable = await handle.createWritable();
+          await writable.write(await response.blob());
+          await writable.close();
+        } catch (error) {
+          if (error.name !== 'AbortError') toast(error.message || 'Could not download this file.');
+        }
+      })();
+    });
+  }
+  function openPdfInNewTab(m) {
+    const tab = window.open('about:blank', '_blank');
+    if (!tab) return toast('Allow pop-ups to view this PDF.');
+    tab.opener = null;
+    fetch(attachmentUrl(m), { credentials: 'same-origin' })
+      .then((response) => {
+        if (!response.ok) throw new Error('Could not open this PDF.');
+        return response.blob();
+      })
+      .then((file) => {
+        const pdfUrl = URL.createObjectURL(new Blob([file], { type: 'application/pdf' }));
+        tab.location.replace(pdfUrl);
+      })
+      .catch((error) => {
+        tab.close();
+        toast(error.message || 'Could not open this PDF.');
+      });
   }
   function renderVoice(m) {
     const a = m.attachment, key = (state.active.kind === 'group' ? 'g' : 'd') + m.id;
@@ -404,6 +473,18 @@
     paint();
     return el('div', { class: 'voice' }, [btn, el('div', { class: 'voice-track' }, [fill]), time]);
   }
+    // Each document type gets its own colour + label so Word / Excel / PDF are easy to tell apart.
+  function docType(name) {
+    const e = extOf(name);
+    const label = e ? e.toUpperCase() : 'FILE';
+    if (e === 'pdf') return { cls: 'pdf', badge: 'PDF', label, viewable: true };
+    if (['doc', 'docx', 'rtf', 'odt'].includes(e)) return { cls: 'word', badge: 'DOC', label };
+    if (['xls', 'xlsx', 'ods', 'csv'].includes(e)) return { cls: 'excel', badge: e === 'csv' ? 'CSV' : 'XLS', label };
+    if (['ppt', 'pptx', 'odp'].includes(e)) return { cls: 'ppt', badge: 'PPT', label };
+    if (['zip', 'rar', '7z'].includes(e)) return { cls: 'zip', badge: e.toUpperCase(), label };
+    if (e === 'txt') return { cls: 'text', badge: 'TXT', label };
+    return { cls: 'file', badge: label.slice(0, 4), label };
+  }
   function renderAttachment(m) {
     const a = m.attachment;
     if (a.kind === 'voice') return renderVoice(m);
@@ -412,11 +493,35 @@
       img.addEventListener('load', () => {
         const box = $('msgs'); if (box && box.scrollHeight - box.scrollTop - box.clientHeight < 500) box.scrollTop = box.scrollHeight;
       });
-      return el('a', { class: 'att-image-link', href: attachmentUrl(m), target: '_blank', rel: 'noopener' }, [img]);
+      const link = el('a', { class: 'att-image-link', href: attachmentUrl(m), 'aria-label': 'Open image: ' + a.name });
+      link.addEventListener('click', (event) => {
+        event.preventDefault();
+        $('imagePreviewImage').src = attachmentUrl(m);
+        $('imagePreviewImage').alt = a.name || 'Shared image';
+        const download = $('imagePreviewDownload');
+        download.href = attachmentUrl(m, true);
+        download.download = a.name || 'image';
+        $('imagePreviewDialog').showModal();
+      });
+      link.append(img);
+      return link;
     }
-    return el('a', { class: 'att-file', href: attachmentUrl(m, true), download: a.name }, [
-      el('span', { class: 'att-file-icon' }, [svgIcon(ICONS.doc)]),
-      el('span', { class: 'att-file-meta' }, [el('b', { text: a.name }), el('span', { text: fmtBytes(a.size) })]),
+    const type = docType(a.name);
+    const actions = el('div', { class: 'att-file-actions' });
+    if (type.viewable) {
+      const viewLink = el('a', { class: 'att-file-btn', href: attachmentUrl(m), target: '_blank', rel: 'noopener', text: 'View' });
+      viewLink.addEventListener('click', (event) => { event.preventDefault(); openPdfInNewTab(m); });
+      actions.append(viewLink);
+    }
+    const saveLink = el('a', { class: 'att-file-btn', href: attachmentUrl(m, true), download: a.name, text: 'Save as\u2026' });
+    enableSavePicker(saveLink, a.name || 'file');
+    actions.append(saveLink);
+    return el('div', { class: 'att-file' }, [
+      el('div', { class: 'att-file-top' }, [
+        el('span', { class: 'att-file-icon ft-' + type.cls, 'aria-hidden': 'true' }, [el('span', { class: 'att-file-ext', text: type.badge })]),
+        el('span', { class: 'att-file-meta' }, [el('b', { text: a.name, title: a.name }), el('span', { text: type.label + ' \u2022 ' + fmtBytes(a.size) })]),
+      ]),
+      actions,
     ]);
   }
   function reactionPath(message) {
@@ -885,13 +990,11 @@
     if (!docs.length) documents.append(el('li', { class: 'module-status', text: 'No documents shared in your chats yet.' }));
     docs.forEach(({ item }) => {
       const attachment = item.attachment;
+      const type = docType(attachment.name || '');
       const meta = [item.chatName, new Date(item.createdAt).toLocaleDateString(), fmtBytes(attachment.size || 0)].join(' · ');
       documents.append(el('li', { class: 'shared-file' }, [
-        el('span', { class: 'shared-file-icon', 'aria-hidden': 'true' }, [
-          el('svg', { viewBox: '0 0 24 24' }, [
-            el('path', { d: 'M7 3h7l5 5v13H7V3Z' }),
-            el('path', { d: 'M14 3v5h5M10 13h6M10 17h6' }),
-          ]),
+        el('span', { class: 'shared-file-icon ft-' + type.cls, 'aria-hidden': 'true' }, [
+          el('span', { class: 'shared-file-ext', text: type.badge }),
         ]),
         el('div', { class: 'shared-file-info' }, [
           el('b', { text: attachment.name || 'Shared file' }),
@@ -1644,7 +1747,7 @@
     refreshSide();
   }
   async function sendMessage() {
-        if (state.pending) return sendPending();
+        if (state.pending.length) return sendPending();
     const ta = $('composerText'), btn = $('sendBtn');
     const text = ta.value.trim(); if (!text || !state.active) return;
     closeEmojiUi();
@@ -2114,7 +2217,15 @@
         if (toggle) toggle.setAttribute('aria-expanded', 'false');
       });
     };
-    document.addEventListener('click', closeFloatingOnOutside, true);
+        document.addEventListener('click', closeFloatingOnOutside, true);
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (!emojiPicker || !pickerTarget || !target || !target.closest('.emoji-item')) return; // reaction picker is untouched
+      event.preventDefault();
+      event.stopPropagation();
+      sendMessage(); // Enter = send. Keyboard users can still pick an emoji with the Space key.
+    }, true);
     document.addEventListener('click', (event) => {
       const actions = event.target instanceof Element ? event.target.closest('.message-actions') : null;
       dismissMessageMenus(actions);
@@ -2187,6 +2298,10 @@
     window.setInterval(loadTodayAttendance, 60000);
     profileCropper = makeCropper($('profileCropCanvas'), $('profileCropZoom'));
     groupCropper = makeCropper($('groupPhotoCropCanvas'), $('groupPhotoCropZoom'));
+    $('closeImagePreview').addEventListener('click', () => $('imagePreviewDialog').close());
+    $('imagePreviewDialog').addEventListener('click', (event) => {
+      if (event.target === $('imagePreviewDialog')) $('imagePreviewDialog').close();
+    });
     $('openProfile').addEventListener('click', openProfile);
     $('openProfile').addEventListener('keydown', (event) => {
       if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openProfile(); }

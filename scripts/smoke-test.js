@@ -102,11 +102,17 @@ const wsOpen = (cookie) => new Promise((res) => {
     ok((await anon.call('POST', '/api/auth/login', { email: 'x@gmail.com', password: pw })).status === 400, 'login rejects public email domains');
 
     ok((await anon.call('POST', '/api/auth/signup', { fullName: 'Weak', email: `weak@${DOMAIN}`, password: 'abc', confirmPassword: 'abc' })).status === 400, 'weak password rejected');
-    let signup = await su(a, 'Alice Anand', `alice@${DOMAIN}`, { employeeId: 'A-1', department: 'Engineering' });
+    let signup = await su(anon, 'Unknown Employee', `unknown@${DOMAIN}`);
+    ok(signup.status === 202, 'signup accepts a valid company email without an invite and sends it for approval');
+    ok((await admin.call('POST', '/api/auth/login', { email: `admin@${DOMAIN}`, password: pw })).status === 200, 'admin signs in');
+    ok((await admin.call('POST', '/api/admin/invites', { email: `alice@${DOMAIN}`, employeeId: 'A-0' })).status === 201, 'admin registers Alice company email');
+    ok((await admin.call('POST', '/api/admin/invites', { email: `bob@${DOMAIN}`, employeeId: 'B-0' })).status === 201, 'admin registers Bob company email');
+    signup = await su(a, 'Alice Anand', `alice@${DOMAIN}`, { employeeId: 'A-1', department: 'Engineering' });
     ok(signup.status === 202 && signup.data.message === 'Your request has been sent. You can sign in after an administrator approves your account.', 'signup with company email is immediately pending');
     ok((await su(b, 'Bob Bhatt', `bob@${DOMAIN}`, { department: 'Sales' })).status === 202, 'second employee signup accepted');
     ok(!fs.existsSync(path.join(tmp, 'dev-mail.log')), 'signup does not send verification email');
-    const dup = await su(anon, 'Alice Again', `alice@${DOMAIN}`); ok(dup.status === 202, 'duplicate signup gives the same generic response');
+    const dup = await su(anon, 'Alice Again', `alice@${DOMAIN}`);
+    ok(dup.status === 202, 'duplicate signup keeps the generic existing response');
 
     let r = await a.call('POST', '/api/auth/login', { email: `alice@${DOMAIN}`, password: pw });
     ok(r.status === 403 && r.data.status === 'pending' && r.data.message === 'Your account is waiting for administrator approval.', 'pending employee cannot sign in');
@@ -114,11 +120,10 @@ const wsOpen = (cookie) => new Promise((res) => {
     r = await a.call('POST', '/api/auth/login', { email: `alice@${DOMAIN}`, password: 'WrongPassw0rd!' });
     ok(r.status === 401 && r.data.message === 'Incorrect email or password.', 'wrong password gets a generic error');
 
-    ok((await admin.call('POST', '/api/auth/login', { email: `admin@${DOMAIN}`, password: pw })).status === 200, 'admin signs in');
     ok((await admin.call('POST', '/api/auth/verify', { token: 'bogus' })).status === 404, 'email verification endpoint is removed');
     ok((await a.call('GET', '/api/admin/users')).status === 401, 'non-signed-in user cannot call admin API');
     const users = (await admin.call('GET', '/api/admin/users?status=pending')).data.users;
-    ok(users.length === 2, 'admin sees pending employees');
+    ok(users.length === 3 && users.some((u) => u.email === `unknown@${DOMAIN}`), 'admin sees uninvited company signup requests for approval');
     ok((await a.call('GET', '/api/auth/approval-status')).data.status === 'pending',
       'new pending employee can check only their own approval status');
     for (const u of users) {
@@ -129,9 +134,17 @@ const wsOpen = (cookie) => new Promise((res) => {
           'approval status updates for the user who requested it');
       }
     }
+    const activeDuplicate = await su(anon, 'Alice Again', `alice@${DOMAIN}`);
+    ok(activeDuplicate.status === 202, 'active company account retains the existing duplicate-signup response');
     ok((await admin.call('POST', '/api/admin/invites', { email: `carol@${DOMAIN}`, employeeId: 'C-3', department: 'HR' })).status === 201, 'admin creates invite');
     r = await su(c, 'Carol Chen', `carol@${DOMAIN}`, { employeeId: 'C-3' });
     ok(r.status === 202 && (await c.call('POST', '/api/auth/login', { email: `carol@${DOMAIN}`, password: pw })).status === 200, 'matching invited employee is activated immediately');
+    const adminDirectory = (await admin.call('GET', '/api/employees')).data.employees.map((employee) => employee.fullName);
+    ok(adminDirectory.includes('Alice Anand') && adminDirectory.includes('Bob Bhatt') &&
+      adminDirectory.includes('Carol Chen') && !adminDirectory.includes('Administrator'),
+    'admin Employees list remains regular employees only');
+    ok(!(await admin.call('GET', '/api/employees?q=administrator')).data.employees.length,
+      'admin Employees search still excludes admins');
     ok((await admin.call('POST', '/api/admin/invites', { email: `dave@${DOMAIN}`, employeeId: 'D-4' })).status === 201, 'admin creates employee ID invite');
     await su(d, 'Dave Das', `dave@${DOMAIN}`, { employeeId: 'D-5' });
     const dave = (await admin.call('GET', '/api/admin/users?status=pending')).data.users.find((u) => u.email === `dave@${DOMAIN}`);
@@ -155,9 +168,19 @@ const wsOpen = (cookie) => new Promise((res) => {
     ok((await a.call('GET', '/api/admin/users')).status === 403, 'regular employee cannot use admin API');
 
     const emp = (await a.call('GET', '/api/employees')).data.employees.map((e) => e.fullName);
-    ok(emp.includes('Bob Bhatt') && emp.includes('Carol Chen') && !emp.includes('Alice Anand'), 'directory lists other approved employees');
+    ok(emp.includes('Bob Bhatt') && emp.includes('Carol Chen') && emp.includes('Administrator') && !emp.includes('Alice Anand'),
+      'directory lists all active users except the signed-in user');
     ok((await a.call('GET', '/api/employees?q=sales')).data.employees.length === 1, 'search by department works');
     ok((await a.call('GET', '/api/employees?q=bha')).data.employees[0].fullName === 'Bob Bhatt', 'search by name works');
+    const adminCard = (await a.call('GET', '/api/employees?q=administrator')).data.employees[0];
+    ok(adminCard && adminCard.fullName === 'Administrator' && adminCard.department === null &&
+      !Object.prototype.hasOwnProperty.call(adminCard, 'email') &&
+      !Object.prototype.hasOwnProperty.call(adminCard, 'role'),
+    'admin search returns the standard employee card without admin-only fields');
+    const adminUser = (await admin.call('GET', '/api/admin/users')).data.users.find((user) => user.email === `admin@${DOMAIN}`);
+    const adminChat = await a.call('POST', '/api/conversations', { userId: adminUser.id });
+    ok(adminChat.status === 200 && adminChat.data.conversation.other.fullName === 'Administrator',
+      'employees can start a direct chat with an active admin');
 
     const bobId = (await a.call('GET', '/api/employees?q=bob')).data.employees[0].id;
     const conv = (await a.call('POST', '/api/conversations', { userId: bobId })).data.conversation;
@@ -358,6 +381,8 @@ const wsOpen = (cookie) => new Promise((res) => {
     ok((await b.call('GET', '/api/auth/me')).status === 401, 'deactivated employee is signed out immediately');
     r = await b.call('POST', '/api/auth/login', { email: `bob@${DOMAIN}`, password: pw });
     ok(r.status === 403 && r.data.message === 'This account is deactivated. Contact your administrator.', 'deactivated employee cannot sign in');
+    const inactiveSignup = await su(b, 'Bob Again', `bob@${DOMAIN}`);
+    ok(inactiveSignup.status === 202, 'signup keeps the generic response for an existing inactive account');
     ok((await b.call('GET', `/api/conversations/${conv.id}/messages`)).status === 401, 'deactivated employee cannot read conversation history');
     ok((await b.call('POST', `/api/conversations/${conv.id}/messages`, { text: 'blocked' })).status === 401, 'deactivated employee cannot send messages');
     ok((await a.call('POST', '/api/conversations', { userId: bobId })).status === 404, 'active employee cannot start a conversation with a deactivated employee');
@@ -367,7 +392,13 @@ const wsOpen = (cookie) => new Promise((res) => {
     ok((await wsOpen(b.cookie)) === null, 'deactivated employee cannot reconnect to WebSocket');
 
     wsA.close(); wsCReconnect.close();
-    await c.call('POST', '/api/auth/forgot', { email: `carol@${DOMAIN}` });
+    const unavailableResetMessage = 'This email address is not registered or inactive. Please use your active company email.';
+    r = await c.call('POST', '/api/auth/forgot', { email: `notregistered@${DOMAIN}` });
+    ok(r.status === 400 && r.data.message === unavailableResetMessage, 'password reset rejects an unregistered company email with a clear message');
+    r = await b.call('POST', '/api/auth/forgot', { email: `bob@${DOMAIN}` });
+    ok(r.status === 400 && r.data.message === unavailableResetMessage, 'password reset rejects an inactive account with a clear message');
+    r = await c.call('POST', '/api/auth/forgot', { email: `carol@${DOMAIN}` });
+    ok(r.status === 202, 'password reset request accepts an active company account');
     ok((await c.call('POST', '/api/auth/reset', { token: lastToken(`carol@${DOMAIN}`, 'reset'), password: 'N3wStrongPassw0rd', confirmPassword: 'N3wStrongPassw0rd' })).status === 200, 'password reset works');
     ok((await c.call('POST', '/api/auth/login', { email: `carol@${DOMAIN}`, password: 'N3wStrongPassw0rd' })).status === 200, 'login with new password works');
   } catch (e) { fail++; console.error('TEST ERROR', e); }
